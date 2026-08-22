@@ -20,8 +20,8 @@ import config as C
 from api_keys import KeyAuth, KeyAuthError
 from request_shape import (history_and_context, last_question,
                            normalize_messages)
-from pipeline import (UpstreamUnavailable, get_rag, last_usage,
-                      stream_answer)
+from pipeline import (UpstreamUnavailable, get_rag, history_len,
+                      last_usage, stream_answer)
 
 app = FastAPI(title="Tomaris legal RAG")
 app.add_middleware(
@@ -131,6 +131,12 @@ async def chat(req: Request):
         # See request_shape.py for the "content": null crash this replaces.
         messages = normalize_messages(body.get("messages"))
         question = last_question(messages)
+        if not question.strip():
+            # Rejected BEFORE admit(): an empty body is a client bug, and it
+            # used to cost the caller one of their metered daily requests.
+            return JSONResponse(status_code=400, content={
+                "error": {"type": "invalid_request_error",
+                          "message": "messages must contain a non-empty user message."}})
     except Exception:
         return JSONResponse(status_code=400, content={
             "error": {"type": "invalid_request_error",
@@ -141,7 +147,11 @@ async def chat(req: Request):
         return JSONResponse(status_code=e.status, content=e.body())
     # earlier turns also let a follow-up like "va 12-moddasi-chi?" inherit its code
     history, context = history_and_context(messages, C.HISTORY_TURNS)
-    want_stream = bool(body.get("stream"))
+    # bool("false") is True. OpenAI clients that stringify the flag -- and the
+    # curl examples in the README -- would silently get SSE while asking for JSON.
+    _stream = body.get("stream")
+    want_stream = (_stream.strip().lower() not in ("", "false", "0", "no")
+                   if isinstance(_stream, str) else bool(_stream))
 
     t0 = time.time()
     print(f"\n[USER] {question}{'  (stream)' if want_stream else ''}")
@@ -275,8 +285,9 @@ async def chat(req: Request):
         # run() blocks for the whole generation (up to a minute). Straight on
         # the event loop that freezes every other request -- /health, streams,
         # even the instant deterministic answers -- until it finishes.
+        _before = await run_in_threadpool(history_len)
         result = await run_in_threadpool(run)
-        nonstream_usage = await run_in_threadpool(last_usage)
+        nonstream_usage = await run_in_threadpool(last_usage, _before)
         if nonstream_usage:
             _keyauth.add_usage(key_id, nonstream_usage["prompt_tokens"],
                                nonstream_usage["completion_tokens"])

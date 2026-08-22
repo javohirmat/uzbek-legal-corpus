@@ -21,6 +21,7 @@ triggered it.
  13. the Russian prompt forbids re-scaling statutory periods
  14. the identity gate covers Cyrillic + Russian "вы", without eating real
      questions about the USER's own name
+ 15. article LISTS parse fully; English plurals survive the c->ch map
 
     python test_customer_readiness.py
 """
@@ -495,6 +496,43 @@ for question in [
     "\u0438\u0441\u043c\u0438\u043d\u0433\u0438\u0437 \u043d\u0438\u043c\u0430",
 ]:
     check(f"caught: {question[:34]}", _identity.match(question) is not None, True)
+
+
+print("\n15. article lists parse fully, and English plurals survive the c->ch map")
+# The bare-number scan took the first number and broke, so "mehnat kodeksi
+# 49 va 51" grounded on 49 alone -- silent partial grounding, which is worse
+# than no grounding because the answer still looks cited.
+for question, want in [
+    ("mehnat kodeksi 49 va 51", ["49", "51"]),
+    ("JK 104 va 105", ["104", "105"]),
+    ("mehnat kodeksi 49, 51 va 53", ["49", "51", "53"]),
+    ("Mehnat kodeksi 49-modda va 51-modda", ["49", "51"]),
+    ("JK 169", ["169"]),
+]:
+    got = [r["cands"][0] for r in refs_for(question)]
+    check(f"list parses: {question[:36]}", got, want)
+
+# ...without letting a quantity back in through the new continuation rule
+for question in [
+    "Mehnat kodeksi bo'yicha 3 oyga oylik bermayapti",
+    "Mehnat kodeksi 5 nafar xodim",
+    "fuqarolik kodeksi 1 500 000 som",
+    "Mehnat kodeksi 12.05.2024 sanasida",
+]:
+    check(f"still a story: {question[:40]}", refs_for(question), [])
+
+# The English hold-list was singular-only with a (?!\w) boundary, so the c->ch
+# map produced "chourts", "serviches", "chompanies", "priches".
+for word in ["courts", "services", "companies", "licenses", "prices", "offices",
+             "policies", "documents", "contracts", "banks", "codes"]:
+    check(f"held intact: {word}", normalize_query(word).lower(), word.lower())
+# Latin-typed Russian meets the same maps
+for word in ["wopros", "procent", "otwet"]:
+    check(f"held intact: {word}", normalize_query(word).lower(), word.lower())
+# and Telegram Uzbek is still rewritten
+for word, want in [("iwxonada", "ishxonada"), ("qanca", "qancha"),
+                   ("wartnoma", "shartnoma"), ("kocada", "kochada")]:
+    check(f"still mapped: {word}", normalize_query(word), want)
 
 
 print()

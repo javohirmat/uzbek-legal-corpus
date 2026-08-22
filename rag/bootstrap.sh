@@ -76,10 +76,29 @@ PUB=$(eval echo "\${VAST_TCP_PORT_${PORT}:-}")
 IP="${PUBLIC_IPADDR:-<box-public-ip>}"
 say "6. verify"
 curl -s "http://localhost:${PORT}/health"; echo
+# Send the key when one is configured. Without it the box 401s its own smoke
+# test, python raises KeyError on the missing 'retrieval_mode', and `set -e`
+# kills the script -- so the DONE banner with the public URL never prints,
+# after a completely successful 54 GB deploy. `|| true` keeps a failed verify
+# from hiding the URL either way: the output above already says what happened.
+VERIFY_AUTH=()
+if [ -n "${TOMARIS_API_KEYS:-}" ]; then
+  FIRST_KEY=$(printf '%s' "$TOMARIS_API_KEYS" | cut -d, -f1 | cut -d: -f2)
+  [ -n "$FIRST_KEY" ] && VERIFY_AUTH=(-H "Authorization: Bearer ${FIRST_KEY}")
+fi
 curl -s -X POST "http://localhost:${PORT}/v1/chat/completions" \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/json' "${VERIFY_AUTH[@]}" \
   -d '{"messages":[{"role":"user","content":"JK 999-modda"}]}' \
-  | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['retrieval_mode'],'|',d['choices'][0]['message']['content'][:70])"
+  | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print(d.get('retrieval_mode', '?'), '|',
+          d['choices'][0]['message']['content'][:70])
+except Exception as e:
+    print('VERIFY FAILED:', type(e).__name__, e)
+    print('  (the stack may still be fine -- check the health line above)')
+" || true
 
 cat <<EOF
 

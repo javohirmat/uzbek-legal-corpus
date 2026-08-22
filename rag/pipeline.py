@@ -183,8 +183,22 @@ def _last_reasoning():
         return ""
 
 
-def last_usage():
+def history_len():
+    """How many completions the LM has recorded. Snapshot before a call."""
+    try:
+        return len(lm.history)
+    except Exception:
+        return 0
+
+
+def last_usage(since=None):
     """Real token counts off the most recent completion, or {} if absent.
+
+    Pass `since` = history_len() captured BEFORE the call. If history did not
+    grow, this request never reached the model -- the identity, override and
+    deterministic paths never do -- and the top entry belongs to somebody
+    else's request. Without that check /v1/usage billed the caller for tokens
+    they did not spend, and on a quiet box it billed key A for key B's.
 
     The non-streaming path reported a hardcoded 0/0/0, so every request that
     did not stream was invisible to /v1/usage -- and most OpenAI SDK
@@ -193,6 +207,8 @@ def last_usage():
     concurrent load a count can be attributed to the neighbouring request.
     """
     try:
+        if since is not None and len(lm.history) <= since:
+            return {}
         resp = lm.history[-1].get("response")
         usage = getattr(resp, "usage", None)
         if usage is None and isinstance(resp, dict):

@@ -96,6 +96,14 @@ _CITE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 
+# "Mehnat kodeksi 49 va 51" cites two articles. The bare-number scan accepted
+# the first and stopped, because the "no digits in between" guard (which keeps a
+# stray figure elsewhere in the sentence from being read as an article) rejects
+# every later number, and the loop broke anyway. A number that follows an
+# accepted one across nothing but a list connector is part of the same citation.
+_LIST_LINK = re.compile(r"[\s,;]+(?:(?:va|hamda|and|\u0438)[\s,;]+)?$")
+_MAX_BARE_PER_MENTION = 5
+
 _TITLE_PREFIX = re.compile(r"^ozbekiston respublikasining\s+", re.IGNORECASE)
 
 
@@ -394,13 +402,20 @@ class CorpusIndex:
                 covered.append((hstart, hstart + len(hm.group(1))))
                 continue
             tail = t[pos:pos + 120]
+            last_end = None          # end of the last bare number taken here
+            taken = 0
             for m in re.finditer(r"(?<!\w)(\d{1,4})(?:\.(\d{1,2}))?\s*([¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹]*)?(?!\s*-?\s*modda)", tail):
                 start = pos + m.start()
                 if any(s <= start < e for s, e in covered):
                     continue
-                between = t[pos:start]
-                if len(between) > 40 or re.search(r"\d", between):
-                    continue
+                if last_end is None:
+                    between = t[pos:start]
+                    if len(between) > 40 or re.search(r"\d", between):
+                        continue
+                else:
+                    # only continue a list; anything else ends this mention
+                    if not _LIST_LINK.search(t[last_end:start]):
+                        break
                 # Anchor the guards to the end of the NUMBER, not to the end of
                 # the match: the regex's \s* before the optional superscript
                 # swallows the separating space, which made _NOT_ARTICLE_TAIL's
@@ -416,7 +431,10 @@ class CorpusIndex:
                     "span": (start, pos + m.end()),
                 })
                 covered.append((start, pos + m.end()))
-                break
+                last_end = pos + num_end
+                taken += 1
+                if taken >= _MAX_BARE_PER_MENTION:
+                    break
         return refs
 
     def resolve(self, ref):

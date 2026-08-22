@@ -99,14 +99,38 @@ _ENGLISH_TOKENS = (
     "codes", "court", "case", "cases", "company", "customer", "contract",
     "contracts", "document", "documents", "office", "service", "license",
     "police", "price", "once", "percent", "official", "public", "republic",
+    "policy", "agency", "authority", "property", "penalty", "salary",
     "face", "nice", "scam", "scan", "fact", "act", "credit", "account",
     "com", "google", "youtube", "apple", "samsung", "iphone", "ipad",
     "telegram", "online", "bank",
+    # Russian typed in Latin -- not English, but it meets the same w->sh and
+    # c->ch maps and comes out mangled ("wopros" -> "shopros",
+    # "procent" -> "prochent").
+    "wopros", "otwet", "dogowor", "procent", "protsent", "dokument",
+    "sowet", "prawo", "worrf", "wremya", "wse", "wot", "wam", "was",
 )
+# The hold list is written in the singular, but people write plurals: with a
+# strict (?!\w) boundary "court" was held and "courts" was not, so the c->ch
+# map produced "chourts", "serviches", "chompanies", "priches". Allow the
+# English plural suffix on every held token.
+def _plural_forms(word: str) -> list[str]:
+    """The token plus the plural spellings English actually uses."""
+    forms = [word]
+    if word.endswith("y") and len(word) > 2 and word[-2] not in "aeiou":
+        forms.append(word[:-1] + "ies")        # company -> companies
+    return forms
+
+
 _ENGLISH_RE = re.compile(
     r"(?<!\w)(?:"
-    + "|".join(re.escape(w) for w in sorted(_ENGLISH_TOKENS, key=len, reverse=True))
-    + r")(?!\w)",
+    + "|".join(
+        re.escape(f)
+        for f in sorted(
+            {f for w in _ENGLISH_TOKENS for f in _plural_forms(w)},
+            key=len, reverse=True,
+        )
+    )
+    + r")(?:e?s)?(?!\w)",
     re.IGNORECASE,
 )
 _URL_RE = re.compile(
