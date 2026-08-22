@@ -75,9 +75,32 @@ _ASK_SELF_EVIDENT = re.compile(
     r"modelsan\b|modelmisan\b|"
     r"\bmisen\b|\bmisiz\b|\bsenmisiz\b|"
     r"\bkimsan\b|\bkimsiz\b|\bnimasan\b|\bkim edingiz\b|"
-    r"\bisming nima|\bismingiz nima|\bisming\b|\bismingiz\b|"
+    # "isming/ismingiz" cannot stand alone: it is the SECOND person, so a
+    # question about the name written on the USER's document uses the same
+    # word. "Pasportda ismingiz xato boʻlib qolsa, qanday toʻgʻrilash kerak?"
+    # is a civil-registry question and used to be answered with the canned
+    # self-introduction. Require a form that actually asks for the name.
+    r"\bisming nima|\bismingiz nima|\bisming kim|\bismingiz kim|"
+    r"\bismingizni ayting|\bismingni ayting|"
     r"ozing(ni|izni)? tanishtir|ozing(iz)? haqi|"
     r"ты кто|кто ты|как тебя зовут|кто тебя|ты такой|ты робот|ты человек|"
+    # Formal "вы" is how a stranger addresses a bot in Russian, and the
+    # partner's Telegram audience is Russian-speaking -- these were the most
+    # likely probing questions and every one of them reached the raw model,
+    # where the base checkpoint can name a different creator. Phrases only:
+    # bare "вы" is one of the commonest words in the language.
+    # "кто вы" and "сиз кимсиз" are too weak to stand alone -- they open real
+    # questions ("Кто вы по закону считаетесь наследником?", "Сиз кимсиз деб
+    # сўрашди полицияда"). Accept them only as the whole message; the
+    # unambiguous ones below need no anchor.
+    r"^\s*(?:вы кто|кто вы)\s*\??\s*$|"
+    r"как вас зовут|кто вас создал|кто вас сделал|"
+    r"вы робот|вы человек|вы бот|вы компьютер|представьтесь|"
+    # Uzbek written in Cyrillic -- still widely used, and the gate was
+    # Latin-only for Uzbek.
+    r"сен кимсан|^\s*сиз кимсиз\s*\??\s*$|"
+    r"сени ким яратган|сизни ким яратган|"
+    r"исминг нима|исмингиз нима|сен нимасан|қандай моделсан|"
     r"robotmisan|insonmisan|kompyutermisan|odammisan|"
     r"introduce yourself|about yourself)", re.IGNORECASE)
 

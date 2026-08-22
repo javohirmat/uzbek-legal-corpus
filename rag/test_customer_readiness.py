@@ -19,6 +19,8 @@ triggered it.
  11. Russian phrasings reach the Uzbek statute vocabulary
  12. a flooded flat is civil damages, not water-resource law
  13. the Russian prompt forbids re-scaling statutory periods
+ 14. the identity gate covers Cyrillic + Russian "вы", without eating real
+     questions about the USER's own name
 
     python test_customer_readiness.py
 """
@@ -455,6 +457,44 @@ check("names the half-month trap", "полмесяца" in ru, True)
 check("warns against 'раз в полгода'", "полгода" in ru, True)
 check("tells the model to quote periods verbatim",
       "дословно" in ru or "буквально" in ru, True)
+
+
+print("\n14. identity gate: Cyrillic and formal Russian, without false positives")
+# Two holes an adversarial review found after the first pass:
+#   a) `isming/ismingiz` matched unconditionally. It is the SECOND person, so a
+#      question about the name on the USER's document uses the same word --
+#      "Pasportda ismingiz xato boʻlib qolsa" is a civil-registry question and
+#      was answered with the canned self-introduction.
+#   b) the gate had no Uzbek Cyrillic and no formal Russian "вы" forms, which
+#      are the likeliest probes from a Russian-speaking Telegram audience. Every
+#      one reached the raw model, where the base checkpoint can name a different
+#      creator -- the exact thing this module exists to prevent.
+import identity as _identity
+for question in [
+    "Pasportda ismingiz xato bo'lib qolsa, qanday to'g'rilash kerak?",
+    "Shartnomada ismingiz noto'g'ri yozilgan bo'lsa nima qilish kerak?",
+    "Arizada ismingizni qanday yozish kerak?",
+    "Guvohnomada ismingiz o'zgarsa nima qilinadi?",
+    # "кто вы" / "сиз кимсиз" open real questions and must not stand alone
+    "\u041a\u0442\u043e \u0432\u044b \u043f\u043e \u0437\u0430\u043a\u043e\u043d\u0443 \u0441\u0447\u0438\u0442\u0430\u0435\u0442\u0435\u0441\u044c \u043d\u0430\u0441\u043b\u0435\u0434\u043d\u0438\u043a\u043e\u043c?",
+    "\u0421\u0438\u0437 \u043a\u0438\u043c\u0441\u0438\u0437 \u0434\u0435\u0431 \u0441\u045e\u0440\u0430\u0448\u0434\u0438 \u043f\u043e\u043b\u0438\u0446\u0438\u044f\u0434\u0430",
+    "\u041a\u0442\u043e \u0432\u0430\u0441 \u043c\u043e\u0436\u0435\u0442 \u043f\u0440\u0435\u0434\u0441\u0442\u0430\u0432\u043b\u044f\u0442\u044c \u0432 \u0441\u0443\u0434\u0435?",
+]:
+    check(f"reaches the corpus: {question[:40]}", _identity.match(question), None)
+
+for question in [
+    "Ismingiz nima?", "Sening isming nima?", "sen kimsan",
+    "\u0442\u044b \u043a\u0442\u043e",
+    "\u0421\u0435\u043d\u0438 \u043a\u0438\u043c \u044f\u0440\u0430\u0442\u0433\u0430\u043d",
+    "\u0421\u0435\u043d \u043a\u0438\u043c\u0441\u0430\u043d",
+    "\u0432\u044b \u0440\u043e\u0431\u043e\u0442?",
+    "\u043a\u0430\u043a \u0432\u0430\u0441 \u0437\u043e\u0432\u0443\u0442?",
+    "\u043a\u0442\u043e \u0432\u0430\u0441 \u0441\u043e\u0437\u0434\u0430\u043b",
+    "\u043a\u0442\u043e \u0432\u044b?",
+    "\u043f\u0440\u0435\u0434\u0441\u0442\u0430\u0432\u044c\u0442\u0435\u0441\u044c",
+    "\u0438\u0441\u043c\u0438\u043d\u0433\u0438\u0437 \u043d\u0438\u043c\u0430",
+]:
+    check(f"caught: {question[:34]}", _identity.match(question) is not None, True)
 
 
 print()
