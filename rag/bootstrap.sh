@@ -83,8 +83,22 @@ curl -s "http://localhost:${PORT}/health"; echo
 # from hiding the URL either way: the output above already says what happened.
 VERIFY_AUTH=()
 if [ -n "${TOMARIS_API_KEYS:-}" ]; then
-  FIRST_KEY=$(printf '%s' "$TOMARIS_API_KEYS" | cut -d, -f1 | cut -d: -f2)
-  [ -n "$FIRST_KEY" ] && VERIFY_AUTH=(-H "Authorization: Bearer ${FIRST_KEY}")
+  # Mirror api_keys._parse_entry: name from the front, a NUMERIC limit from the
+  # back, and everything between is the secret. A plain `cut -d: -f2` would
+  # return "sk-live" for "azizbek:sk-live:abc123:200" and 401 against the very
+  # key it just registered -- api_keys.py deliberately supports ':' in secrets.
+  ENTRY=$(printf '%s' "$TOMARIS_API_KEYS" | cut -d, -f1)
+  NAME=${ENTRY%%:*}
+  REST=${ENTRY#*:}
+  if [ "$REST" != "$ENTRY" ]; then
+    TAIL=${REST##*:}
+    if [ "$REST" != "$TAIL" ] && [ -n "$TAIL" ] && [ -z "${TAIL//[0-9]/}" ]; then
+      FIRST_KEY=${REST%:*}          # strip the numeric daily limit
+    else
+      FIRST_KEY=$REST
+    fi
+    [ -n "$FIRST_KEY" ] && VERIFY_AUTH=(-H "Authorization: Bearer ${FIRST_KEY}")
+  fi
 fi
 curl -s -X POST "http://localhost:${PORT}/v1/chat/completions" \
   -H 'Content-Type: application/json' "${VERIFY_AUTH[@]}" \
