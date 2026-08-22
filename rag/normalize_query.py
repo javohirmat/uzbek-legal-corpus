@@ -184,6 +184,46 @@ _WORD_RE = [
     for src, dst in _WORDS
 ]
 
+# Russian legal vocabulary -> the Uzbek statute wording. Transliteration has
+# already run when these apply, so the left side is the Latin form
+# ("украли" -> "ukrali", "бьёт" -> "byot").
+#
+# `zarplata -> oylik` above proved the pattern: rewriting one word into the
+# corpus's own term is enough, because every downstream layer (synonyms.json,
+# the issue templates, the code-keyword boost) already triggers on the Uzbek
+# token. Without it a Russian story reaches retrieval as bare transliteration
+# and the embedding has to bridge two languages alone -- measured live on the
+# box, "У меня украли телефон" came back citing criminal PROCEDURE and LABOUR
+# articles instead of JK 169 Oʻgʻrilik.
+#
+# Patterns, not whole words: Russian inflects heavily and the dictionary form
+# is the one nobody types.
+_RU_MAP = (
+    # theft / robbery / fraud
+    (r"ukra(?:l|li|la|lo|dut|st)\w*", "oʻgʻrilik"),
+    (r"kraj(?:a|i|u|e|ey)?(?!\w)", "oʻgʻrilik"),
+    (r"vorovstv\w*", "oʻgʻrilik"),
+    (r"obokra\w*", "oʻgʻrilik"),
+    (r"ograb(?:il|ili|len)\w*", "talonchilik"),
+    (r"grabej\w*", "talonchilik"),
+    (r"razbo(?:y|ya|em|yem)(?!\w)", "bosqinchilik"),
+    (r"moshennichestv\w*", "firibgarlik"),
+    (r"obmanu(?:l|li)\w*", "firibgarlik"),
+    # violence
+    (r"izbi(?:l|li|t|to)\w*", "kaltaklash"),
+    (r"poboi\w*", "kaltaklash"),
+    (r"udari(?:l|li|la)\w*", "kaltaklash"),
+    (r"b(?:yot|yut)(?!\w)", "kaltaklash"),
+    # money / obligations. "dolgo" is Russian for "a long time", not a debt.
+    (r"oshtrafova\w*", "jarima"),
+    (r"shtraf\w*", "jarima"),
+    (r"dogovor\w*", "shartnoma"),
+    (r"kontrakt\w*", "shartnoma"),
+    (r"dolg(?!o)\w*", "qarz"),
+    (r"zadoljennost\w*", "qarz"),
+)
+_RU_RE = [(re.compile(r"(?<!\w)" + pat, re.IGNORECASE), dst) for pat, dst in _RU_MAP]
+
 # Single Cyrillic codepoints → Latin-Uzbek (official okinas). Digraphs are
 # still one Cyrillic letter.
 _CYR = {
@@ -292,6 +332,8 @@ def _collapse_repeats(text: str) -> str:
 
 def _apply_words(text: str) -> str:
     for pat, dst in _WORD_RE:
+        text = pat.sub(dst, text)
+    for pat, dst in _RU_RE:
         text = pat.sub(dst, text)
     return text
 

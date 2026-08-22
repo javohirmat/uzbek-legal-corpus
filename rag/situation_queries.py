@@ -45,6 +45,10 @@ ISSUE_TEMPLATES = [
     {"when": [_phrase_re(p) for p in (
         "suv bosdi", "toshqin", "suv ostida", "uyimni suv", "zatopil", "potop",
         "zalil", "zalila",
+        # measured live: "qoʻshnim suv quyib yubordi" -- the most natural Uzbek
+        # phrasing for a neighbour flooding your flat -- matched none of the
+        # above and fell through to general chat with zero citations.
+        "suv quyib", "suv toshib", "suv oqib", "suv kelib", "suv chiqib",
     )],
      "query": "mulkka yetkazilgan zarar qoplash Fuqarolik kodeksi"},
     {"when": [_phrase_re(p) for p in (
@@ -75,6 +79,10 @@ ISSUE_TEMPLATES = [
         "ogirlab", "ogirlash", "ogirlik", "oʻgʻirlik", "oʻgʻrilik",
     )],
      "query": "oʻgʻrilik oʻzganing mol-mulkini yashirin ravishda talon-toroj qilish Jinoyat kodeksi"},
+    {"when": [_phrase_re(p) for p in ("talonchilik", "bosqinchilik", "talon-toroj")],
+     "query": "talonchilik oshkora talon-toroj qilish bosqinchilik hujum Jinoyat kodeksi"},
+    {"when": [_phrase_re(p) for p in ("firibgarlik", "aldab", "aldov")],
+     "query": "firibgarlik aldash yoki ishonchni suiisteʼmol qilish Jinoyat kodeksi"},
     {"when": [_phrase_re(p) for p in ("nalog", "soliq toʻlama", "soliq tolama")],
      "query": "soliq toʻlamaganlik uchun javobgarlik Soliq kodeksi"},
     {"when": [_phrase_re(p) for p in ("ajrash", "razvod", "razvest", "nikohni bekor")],

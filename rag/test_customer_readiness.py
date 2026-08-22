@@ -16,6 +16,9 @@ triggered it.
  8b. "content": null in a thread is a 200, not a plain-text 500
   9. k -> g softening ("oyligimni") keeps the wage path alive
  10. tax questions keep the Tax Code; assault/divorce reach a template
+ 11. Russian phrasings reach the Uzbek statute vocabulary
+ 12. a flooded flat is civil damages, not water-resource law
+ 13. the Russian prompt forbids re-scaling statutory periods
 
     python test_customer_readiness.py
 """
@@ -374,6 +377,84 @@ for question in ["ajrashmoqchiman", "xotinim bilan ajrashmoqchiman",
 for question in ["Urganchda yashayman", "urug' ekdim", "urush haqida kitob",
                  "ajratib qo'ydim", "Toshkentda havo qanday?", "futbol o'ynadim"]:
     check(f"still small talk: {question}", match_code_slugs(question), [])
+
+
+print("\n11. Russian reaches the Uzbek statute vocabulary")
+# Found on the live box: "У меня украли телефон" came back citing criminal
+# PROCEDURE and LABOUR articles instead of JK 169 Oʻgʻrilik. Wages and dismissal
+# worked only because `zarplata`/`uvolili` were already mapped -- theft,
+# robbery, fraud, assault, fines, debt and contracts were not mapped at all, so
+# a Russian story reached retrieval as bare transliteration.
+for question, want_token in [
+    ("У меня украли телефон на улице", "oʻgʻrilik"),
+    ("кража имущества", "oʻgʻrilik"),
+    ("меня обокрали", "oʻgʻrilik"),
+    ("Меня ограбили", "talonchilik"),
+    ("разбой", "bosqinchilik"),
+    ("меня обманули", "firibgarlik"),
+    ("Меня избили на улице", "kaltaklash"),
+    ("муж бьёт", "kaltaklash"),
+    ("он ударил меня", "kaltaklash"),
+    ("меня оштрафовали", "jarima"),
+    ("не отдают долг", "qarz"),
+    ("договор не выполнен", "shartnoma"),
+]:
+    check(f"{question[:30]!r} -> {want_token}",
+          want_token in normalize_query(question), True)
+
+# ...and the mapped token has to actually light up retrieval, not just appear.
+for question, want_code in [
+    ("У меня украли телефон на улице", "jinoyat_kodeksi"),
+    ("Меня избили на улице", "mamuriy_javobgarlik_kodeksi"),
+    ("меня оштрафовали", "mamuriy_javobgarlik_kodeksi"),
+]:
+    check(f"  boosts {want_code}: {question[:26]!r}",
+          want_code in match_code_slugs(question), True)
+for question in ["У меня украли телефон", "Меня ограбили", "меня обманули"]:
+    check(f"  has an issue template: {question[:26]!r}",
+          len(issue_queries(question)) >= 1, True)
+
+print("\n   and Russian words that are NOT legal stay untouched")
+# "долго" is "a long time", not "долг" (a debt); "Ukraina" is not "ukrali".
+for question, must_not in [
+    ("долго ждал ответа", "qarz"),
+    ("Ukraina haqida yangilik", "oʻgʻrilik"),
+    ("dolgo jdal", "qarz"),
+]:
+    check(f"{question[:28]!r} does not become {must_not}",
+          must_not in normalize_query(question), False)
+check("Uzbek theft wording untouched",
+      normalize_query("telefonimni o'g'irlashdi"), "telefonimni oʻgʻirlashdi")
+
+
+print("\n12. a flooded flat is civil damages, not water-resource law")
+# Live: "Сосед затопил мою квартиру" returned Suv kodeksi 5/11/34/107 and the
+# model correctly answered "no answer in the supplied articles". The Water Code
+# governs irrigation and state water management -- it has no remedy for a
+# neighbour flooding your flat. Worse, the wrong boost raised the per-code cap
+# from 2 to 6, so one wrong code filled every slot while raw retrieval had
+# returned the right Fuqarolik articles.
+for question in ["Сосед затопил мою квартиру, кто платит?", "потоп в квартире",
+                 "uyimni suv bosdi", "qo'shnim suv quyib yubordi"]:
+    check(f"no Water Code boost: {question[:34]!r}",
+          "suv_kodeksi" in match_code_slugs(question), False)
+    check(f"  reaches the damages template: {question[:26]!r}",
+          len(issue_queries(question)) >= 1, True)
+# real water law still routes to the Water Code
+check("genuine water law still boosts Suv kodeksi",
+      match_code_slugs("suv xoʻjaligi va irrigatsiya masalasi"), ["suv_kodeksi"])
+
+
+print("\n13. the Russian prompt forbids re-scaling statutory periods")
+# MK 253 says "har yarim oyda" -- every half MONTH. The model rendered it in
+# Russian as "раз в полгода" (every half YEAR), twice, from correctly retrieved
+# text. Wrong law, in the customer's language, stated confidently.
+import situation_prompt
+ru = situation_prompt.SITUATION_SYSTEM_RU
+check("names the half-month trap", "полмесяца" in ru, True)
+check("warns against 'раз в полгода'", "полгода" in ru, True)
+check("tells the model to quote periods verbatim",
+      "дословно" in ru or "буквально" in ru, True)
 
 
 print()
