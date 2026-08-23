@@ -521,6 +521,23 @@ for question in [
 ]:
     check(f"still a story: {question[:40]}", refs_for(question), [])
 
+# A space-separated run of three or more numbers used to die whole: the
+# grouped-digits branch of _NOT_ARTICLE_TAIL (built for "1 500 000" money and
+# phone tails) fired on the follow-on groups and took the first article with
+# them. It survives now only when every group is a real article of that code.
+for question, want in [
+    ("JK 141 142 143", ["141", "142", "143"]),
+    ("JK 141 142", ["141", "142"]),
+]:
+    got = [r["cands"][0] for r in refs_for(question)]
+    check(f"space list parses: {question[:36]}", got, want)
+for question in [
+    "JK 141 901 234 567 raqamdan tahdid",
+    "JK 169 500 000 som jarima",
+]:
+    check(f"space money/phone still dropped: {question[:34]}",
+          refs_for(question), [])
+
 # The English hold-list was singular-only with a (?!\w) boundary, so the c->ch
 # map produced "chourts", "serviches", "chompanies", "priches".
 for word in ["courts", "services", "companies", "licenses", "prices", "offices",

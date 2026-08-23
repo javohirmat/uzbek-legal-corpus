@@ -422,7 +422,10 @@ class CorpusIndex:
                 # leading \d fire on the next article ("JK 169 170" -> nothing).
                 num_end = m.end(3) if m.group(3) else (
                     m.end(2) if m.group(2) else m.end(1))
-                if _COUNT_AFTER.match(tail, num_end) or _NOT_ARTICLE_TAIL.match(tail, num_end):
+                if _COUNT_AFTER.match(tail, num_end):
+                    continue
+                if _NOT_ARTICLE_TAIL.match(tail, num_end) and not \
+                        self._space_list_is_articles(slugs, tail[num_end:]):
                     continue
                 refs.append({
                     "slugs": slugs, "ambiguous": amb,
@@ -436,6 +439,25 @@ class CorpusIndex:
                 if taken >= _MAX_BARE_PER_MENTION:
                     break
         return refs
+
+    def _space_list_is_articles(self, slugs, tail):
+        """True when a run of space-separated numbers is an article list.
+
+        "JK 141 142 143" used to die whole: the grouped-digits branch of
+        _NOT_ARTICLE_TAIL (built for "1 500 000" money and phone tails) fired
+        on the follow-on groups and dropped the FIRST article with them. A
+        space run counts as articles only when EVERY group resolves EXISTS
+        under this mention's codes -- "500 000 soʻm" carries 000, which no
+        code has, so money and phone shapes keep dropping.
+        """
+        run = re.match(r"\s+\d{1,4}(?:\s+\d{1,4})+", tail)
+        if not run:
+            return False
+        slugs = slugs or []
+        return all(
+            any((s, g) in self.by_key for s in slugs)
+            for g in run.group(0).split()
+        )
 
     def resolve(self, ref):
         """(status, hint, record).
