@@ -14,6 +14,7 @@ from code_keywords import CodeKeywords, keyword_queries
 from corpus_index import CorpusIndex
 from identity import match as identity_match
 from legal_hints import has_legal_cue
+from meta_intent import is_meta
 
 fails = []
 
@@ -230,6 +231,46 @@ for q in [
     check(f"telegram story not article: {q[:40]}...", idx.parse_references(q), [])
 check("JK 169 still parses next to ketiwdi",
       [r["digits"] for r in idx.parse_references("JK 169-modda ketiwdi")], ["169"])
+
+
+print("\n10. greetings and file/capability questions never reach retrieval")
+# Repro: this went through the cosine gate, the model answered without citing
+# anything, and the reply still listed six unrelated articles as Manbalar.
+for q in [
+    "Agar men hujjat yuklasam, uni o'zgartirib bera olasanmi?",
+    "Agar men hujjat yuklasam, uni oʻzgartirib bera olasanmi?",
+    "Salom",
+    "Assalomu alaykum!",
+    "Rahmat",
+    "Faylimni tahrirlay olasanmi?",
+    "PDF fayl yuklasam boʻladimi?",
+    "If I upload a document, can you change it?",
+    "Можешь отредактировать мой документ?",
+]:
+    check(f"meta: {q[:48]}...", is_meta(q), True)
+for q in [
+    "Mehnat kodeksining 217-moddasi nima deydi?",
+    "Ish beruvchi meni oldindan ogohlantirmasdan ishdan boʻshatdi. Bu qonuniymi?",
+    "Ish haqi qachon toʻlanishi kerak?",
+    "Salom, ish beruvchi oylik bermayapti",
+    "Ijara shartnomasini qanday bekor qilish mumkin?",
+]:
+    check(f"not meta: {q[:44]}...", is_meta(q), False)
+# Who-are-you is still owned by the identity gate, which runs first.
+check("Sen kimsan? -> identity", bool(identity_match("Sen kimsan?")), True)
+# Legal questions are never diverted: an explicit cue decides before is_meta.
+check("dismissal question has a legal cue",
+      has_legal_cue("Ish beruvchi meni oldindan ogohlantirmasdan ishdan "
+                    "boʻshatdi. Bu qonuniymi?"), True)
+
+
+print("\n11. sources list only what the answer actually cites")
+cands = [idx.by_key[k] for k in list(idx.by_key)[:4]]
+check("uncited answer gets no sources",
+      idx.cited_subset("Men hujjatlarni tahrirlay olmayman.", cands), [])
+mk = [a for a in idx.articles if a["code"] == "mehnat_kodeksi"]
+got = idx.cited_subset("Bu (Mehnat kodeksi, 253-modda) ga koʻra ...", mk)
+check("cited article kept", [a["article_id"] for a in got], ["253"])
 
 
 print()

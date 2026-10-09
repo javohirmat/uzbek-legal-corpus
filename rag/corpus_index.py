@@ -543,7 +543,7 @@ class CorpusIndex:
             if a["article_id"] in seen
             or (re.sub(r"\D", "", a.get("article_raw") or "") in seen)
         ]
-        return used or articles
+        return used
 
     def name_of(self, slugs):
         return ", ".join(sorted({self.group_name.get(s, s) for s in slugs}))

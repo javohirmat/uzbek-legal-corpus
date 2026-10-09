@@ -16,6 +16,7 @@ from corpus_index import CorpusIndex, norm
 from answer_rules import Overrides
 from query_expand import QueryExpander
 import identity
+import meta_intent
 from normalize_query import normalize_query
 from retriever import Retriever
 import situation_queries
@@ -434,6 +435,12 @@ class LegalRAG(dspy.Module):
         # model's memory -- the failure this system exists to prevent.
         explicit = self._is_legal(question, refs)
         retrieved, best = [], 1.0
+        if not explicit and meta_intent.is_meta(question):
+            # Greetings and "can you edit my file?" are about the assistant,
+            # not the law; the cosine gate must not get a vote on them.
+            answer, reasoning = self._chat(question, list(history))
+            return dspy.Prediction(answer=answer, reasoning=reasoning,
+                                   mode="chat", citations=[])
         if not explicit:
             keys, best = self.retriever.search(self.expander.expand(question))
             if best > C.LEGAL_DISTANCE:
@@ -587,8 +594,10 @@ def stream_answer(rag, question, context="", history=()):
     explicit = rag._is_legal(question, refs)
     retrieved = []
     if not explicit:
-        keys, best = rag.retriever.search(rag.expander.expand(question))
-        if best > C.LEGAL_DISTANCE:                      # ordinary conversation
+        meta = meta_intent.is_meta(question)
+        if not meta:
+            keys, best = rag.retriever.search(rag.expander.expand(question))
+        if meta or best > C.LEGAL_DISTANCE:              # ordinary conversation
             msgs = [{"role": "system", "content": chat_system(question)}]
             msgs += [m for m in history if m.get("content")][-8:]
             msgs.append({"role": "user", "content": question})
