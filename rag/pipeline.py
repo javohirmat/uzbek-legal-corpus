@@ -104,6 +104,8 @@ def chat_system(question=""):
             "штрафе — не угадывай статьи и меры наказания. Одним официальным "
             "предложением скажи, что нужен поиск по тексту закона. Не пиши "
             "«закон нарушен». "
+            "Ты не можешь принимать или открывать файлы; если просят "
+            "отредактировать документ, попроси вставить его текст в чат. "
             f"Сегодня: {today} (время Ташкента)."
         )
     return (
@@ -116,6 +118,9 @@ def chat_system(question=""):
         "savolda modda raqami yoki jazoni taxmin qilma. Bitta rasmiy jumla: "
         "bunday savol qonun matnini qidirishni talab qiladi. «qonun buzilgan» "
         "va «Baraka toping» deb yozma. "
+        "Sen fayl yoki hujjatni qabul qila olmaysan va oʻqiy olmaysan; "
+        "hujjatni tahrirlash soʻralsa, uning matnini chatga joylashtirishni "
+        "soʻra — shunda matnni tahrirlab bera olasan. "
         f"Bugungi sana: {today} (Toshkent vaqti). "
         "Foydalanuvchi salomlashsa, rasmiy salom bilan javob ber — uning "
         "soʻzini takrorlama."
