@@ -227,3 +227,13 @@ Measured on an RTX PRO 6000 Blackwell, 27B + LoRA, single request:
 Any config change made on a box must be committed here as well. The fast config
 above was once applied live and not backported, so `bootstrap.sh` rebuilt the
 next box 3.4× slower.
+
+## Supplied text and checked answers
+
+The chat service accepts the web client's `[Attached file content]` marker and numbered clauses in a pasted document. Include the question and any requested language or script. For clause questions, give each clause its own line and keep the ID with its text. Bracketed clause IDs in answers can carry an original source line in `citations[].excerpt`. It is a line from the supplied document. It has no external verification.
+
+For structured extraction, set `response_format.type` to `json_object` or `json_schema`. For the latter, supply a named, flat object schema with one to 64 required primitive fields and `additionalProperties` set to false. Nullable fields can use a list of primitive types. Nested schemas and references are unsupported. Schema validation checks structure. Verify the values against the source before use.
+
+Checked tasks use a complete model response with thinking disabled. A failed check gets one corrective retry. Streaming clients still receive an initial event and heartbeats, then the checked answer. Treat an error event or missing end marker as a failed request. Nonstreaming clients get HTTP 502 if the answer fails validation twice and HTTP 413 if the checked input exceeds the context window.
+
+Run `python test_task_answers.py` from the rag directory with the service dependencies installed. These checks run without a GPU.

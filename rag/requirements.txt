@@ -11,3 +11,5 @@ rank_bm25>=0.2.2
 fastapi>=0.115
 uvicorn[standard]>=0.30
 datasets>=2.20   # only needed when CORPUS_SOURCE=hf
+
+jsonschema>=4.18

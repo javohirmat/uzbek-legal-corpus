@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import dspy
 
 import config as C
+import task_answers as tasks
 from corpus_index import CorpusIndex, norm
 from answer_rules import Overrides
 from query_expand import QueryExpander
@@ -104,7 +105,7 @@ def chat_system(question=""):
             "штрафе — не угадывай статьи и меры наказания. Одним официальным "
             "предложением скажи, что нужен поиск по тексту закона. Не пиши "
             "«закон нарушен». "
-            "Ты не можешь принимать или открывать файлы; если просят "
+            "Используй только текст, полученный в чате. Если текста нет и просят "
             "отредактировать документ, попроси вставить его текст в чат. "
             f"Сегодня: {today} (время Ташкента)."
         )
@@ -118,7 +119,7 @@ def chat_system(question=""):
         "savolda modda raqami yoki jazoni taxmin qilma. Bitta rasmiy jumla: "
         "bunday savol qonun matnini qidirishni talab qiladi. «qonun buzilgan» "
         "va «Baraka toping» deb yozma. "
-        "Sen fayl yoki hujjatni qabul qila olmaysan va oʻqiy olmaysan; "
+        "Chatdagi matnni oʻqi. Agar matn yuborilmagan boʻlsa va "
         "hujjatni tahrirlash soʻralsa, uning matnini chatga joylashtirishni "
         "soʻra — shunda matnni tahrirlab bera olasan. "
         f"Bugungi sana: {today} (Toshkent vaqti). "
@@ -155,38 +156,15 @@ def _as_text(x):
     if isinstance(x, str):
         return x
     if isinstance(x, dict):
-        # `reasoning_content` is included deliberately: with a reasoning parser
-        # active and no closing </think> marker, vLLM files the entire answer
-        # there and leaves content null. Losing that would discard a correct
-        # answer we already paid to generate.
-        for key in ("answer", "javob", "text", "content", "value", "reasoning_content"):
+        for key in ("answer", "javob", "text", "content", "value"):
             if isinstance(x.get(key), str) and x[key].strip():
                 return x[key]
+        if "reasoning_content" in x or "reasoning" in x:
+            return ""
         return json.dumps(x, ensure_ascii=False)
     if isinstance(x, (list, tuple)):
         return "\n".join(_as_text(i) for i in x)
-    return str(x)
-
-
-def _last_reasoning():
-    """Pull reasoning_content off the most recent completion.
-
-    DSPy's Prediction only carries the parsed output fields, so the model's
-    thinking trace has to come from the LM's own history. Best-effort: an empty
-    string simply means the UI shows no reasoning panel.
-
-    Caveat: history is per-LM, not per-request, so under genuinely concurrent
-    load this can attribute one request's trace to another. Fine for demo and
-    light traffic; needs a per-call capture before heavy concurrent use.
-    """
-    try:
-        resp = lm.history[-1].get("response")
-        choices = getattr(resp, "choices", None) or resp.get("choices")
-        msg = choices[0].get("message") if isinstance(choices[0], dict) else choices[0].message
-        rc = msg.get("reasoning_content") if isinstance(msg, dict) else getattr(msg, "reasoning_content", None)
-        return rc if isinstance(rc, str) and rc.strip() else ""
-    except Exception:
-        return ""
+    return "" if x is None else str(x)
 
 
 def history_len():
@@ -209,7 +187,7 @@ def last_usage(since=None):
     The non-streaming path reported a hardcoded 0/0/0, so every request that
     did not stream was invisible to /v1/usage -- and most OpenAI SDK
     integrations read exactly that field. Same source and same best-effort
-    caveat as `_last_reasoning`: history is per-LM, so under genuinely
+    caveat as before: history is per-LM, so under genuinely
     concurrent load a count can be attributed to the neighbouring request.
     """
     try:
@@ -328,8 +306,8 @@ class LegalRAG(dspy.Module):
             if self.index.bad_citations(answer, allowed):
                 # Do not dump the supplied statutes: six articles is a 10k
                 # Uzbek wall, and a Russian question must not get that dump.
-                return audit_fail_reply(question, articles), False, _last_reasoning()
-        return answer, True, _last_reasoning()
+                return audit_fail_reply(question, articles), False, ""
+        return answer, True, ""
 
     def _refs(self, question, context=""):
         """Parse N-modda on the raw string first so SMS maps cannot eat 999.
@@ -406,10 +384,10 @@ class LegalRAG(dspy.Module):
             out = lm(messages=messages, temperature=C.CHAT_TEMPERATURE)
         except Exception as e:
             raise UpstreamUnavailable(str(e)) from e
-        return _as_text(out[0] if isinstance(out, list) else out), _last_reasoning()
+        return _as_text(out[0] if isinstance(out, list) else out), ""
 
     # ---------------- entry point ----------------
-    def forward(self, question, context="", history=()):
+    def forward(self, question, context="", history=(), response_format=None):
         # Customer-configured answers outrank everything, including the corpus:
         # if a bank has specified the reply to a question, that reply is the
         # answer -- verbatim, no model, no paraphrase.
@@ -439,6 +417,10 @@ class LegalRAG(dspy.Module):
         # no code), and missing one means answering a legal question from the
         # model's memory -- the failure this system exists to prevent.
         explicit = self._is_legal(question, refs)
+        if tasks.use_checked_task(question, history, response_format, explicit, refs):
+            answer, usage = task_completion(question, history, response_format)
+            return dspy.Prediction(answer=answer, reasoning="", mode="chat",
+                                   citations=tasks.evidence(question, history, answer), usage=usage)
         retrieved, best = [], 1.0
         if not explicit and meta_intent.is_meta(question):
             # Greetings and "can you edit my file?" are about the assistant,
@@ -535,34 +517,57 @@ class BadCitation(RuntimeError):
     """Model cited an article it was not given; stop the stream."""
 
 
-def _stream_lm(messages, temperature=C.TEMPERATURE):
-    """Yield ("reasoning"|"content"|"usage", payload) as vLLM produces them.
+def task_completion(question, history, fmt):
+    try:
+        return tasks.complete(_client, question, history, fmt)
+    except (tasks.ContextLimit, tasks.InvalidAnswer):
+        raise
+    except Exception as exc:
+        raise UpstreamUnavailable("Model unavailable") from exc
 
-    include_usage makes vLLM append one trailing chunk carrying real token
-    usage with empty choices; it rides in extra_body so any openai>=1.0
-    client sends it regardless of SDK age. Verified against vLLM's
-    OpenAI-compatible server docs (stream_options.include_usage).
+
+def _stream_lm(messages, temperature=C.TEMPERATURE):
+    """Keep normal streaming, but use complete messages with thinking off.
+
+    Some Qwen parsers misclassify every disabled-thinking delta. Retry once
+    only if no visible output was sent. Never use reasoning as answer text.
     """
-    stream = _client.chat.completions.create(
-        model=C.VLLM_MODEL, messages=messages, stream=True,
-        temperature=temperature, max_tokens=C.MAX_TOKENS,
-        extra_body={"stream_options": {"include_usage": True}},
-    )
-    for event in stream:
-        usage = getattr(event, "usage", None)
-        if usage is not None:      # the usage chunk arrives with empty choices
-            yield "usage", {
-                "prompt_tokens": usage.prompt_tokens or 0,
-                "completion_tokens": usage.completion_tokens or 0,
-            }
-        if not event.choices:
-            continue
-        d = event.choices[0].delta
-        rc = getattr(d, "reasoning_content", None)
-        if rc:
-            yield "reasoning", rc
-        if d.content:
-            yield "content", d.content
+    args = dict(model=C.VLLM_MODEL, messages=messages, temperature=temperature,
+                max_tokens=C.MAX_TOKENS)
+    counts = {"prompt_tokens": 0, "completion_tokens": 0}
+    if C.THINKING_MODE != "false":
+        extra = dict(_lm_kwargs.get("extra_body", {}), stream_options={"include_usage": True})
+        visible = False
+        finished = False
+        with _client.chat.completions.create(**args, stream=True, extra_body=extra) as stream:
+            for event in stream:
+                if event.usage:
+                    for key in counts:
+                        counts[key] += getattr(event.usage, key, 0) or 0
+                if not event.choices:
+                    continue
+                choice = event.choices[0]
+                if choice.finish_reason:
+                    if choice.finish_reason != "stop":
+                        raise UpstreamUnavailable("Truncated reply")
+                    finished = True
+                if choice.delta.content:
+                    visible |= bool(choice.delta.content.strip())
+                    yield "content", choice.delta.content
+        if visible:
+            if not finished:
+                raise UpstreamUnavailable("Interrupted reply")
+            yield "usage", counts
+            return
+    reply = _client.chat.completions.create(
+        **args, stream=False, extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+    choice = reply.choices[0] if reply.choices else None
+    if not choice or choice.finish_reason != "stop" or not (choice.message.content or "").strip():
+        raise UpstreamUnavailable("Missing complete answer")
+    for key in counts:
+        counts[key] += getattr(reply.usage, key, 0) or 0
+    yield "usage", counts
+    yield "content", choice.message.content
 
 
 def _safe_cut(buf):
@@ -574,7 +579,7 @@ def _safe_cut(buf):
     return cut + 1 if cut > 0 else 0
 
 
-def stream_answer(rag, question, context="", history=()):
+def stream_answer(rag, question, context="", history=(), response_format=None):
     """Yield ("reasoning"|"content"|"done", payload) for a streaming request.
 
     Fast paths (identity/override/deterministic) emit their fixed text at once;
@@ -597,6 +602,13 @@ def stream_answer(rag, question, context="", history=()):
 
     refs = rag._refs(question, context=context)
     explicit = rag._is_legal(question, refs)
+    if tasks.use_checked_task(question, history, response_format, explicit, refs):
+        answer, usage = task_completion(question, history, response_format)
+        yield "usage", usage
+        yield "content", answer
+        yield "done", {"mode": "chat", "answer": answer,
+                       "citations": tasks.evidence(question, history, answer)}
+        return
     retrieved = []
     if not explicit:
         meta = meta_intent.is_meta(question)
@@ -661,7 +673,7 @@ def stream_answer(rag, question, context="", history=()):
         yield "content", text
         emitted.append(text)
     except Exception as e:
-        raise UpstreamUnavailable(str(e)) from e
+        raise UpstreamUnavailable("Model unavailable") from e
 
     answer = "".join(emitted)
     cited = rag.index.cited_subset(answer, articles) if mode == "semantic" else articles
@@ -688,5 +700,5 @@ def _passthrough(messages, mode):
                 parts.append(piece)
                 yield "content", piece
     except Exception as e:
-        raise UpstreamUnavailable(str(e)) from e
+        raise UpstreamUnavailable("Model unavailable") from e
     yield "done", {"mode": mode, "answer": "".join(parts), "citations": []}

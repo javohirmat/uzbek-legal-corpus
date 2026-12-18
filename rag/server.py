@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool
 
 import config as C
+from task_answers import ATTACHED, checked_format, ContextLimit, InvalidAnswer, validate_record
 from api_keys import KeyAuth, KeyAuthError
 from request_shape import (history_and_context, last_question,
                            normalize_messages)
@@ -131,7 +132,8 @@ async def chat(req: Request):
         # See request_shape.py for the "content": null crash this replaces.
         messages = normalize_messages(body.get("messages"))
         question = last_question(messages)
-        if not question.strip():
+        fmt = checked_format(body.get("response_format"))
+        if not question.strip() or messages[-1].get("role") != "user":
             # Rejected BEFORE admit(): an empty body is a client bug, and it
             # used to cost the caller one of their metered daily requests.
             return JSONResponse(status_code=400, content={
@@ -140,7 +142,7 @@ async def chat(req: Request):
     except Exception:
         return JSONResponse(status_code=400, content={
             "error": {"type": "invalid_request_error",
-                      "message": "Body must be JSON with a messages array."}})
+                      "message": "Check the messages array and response format."}})
     try:
         key_id = _keyauth.admit(req)
     except KeyAuthError as e:
@@ -154,19 +156,21 @@ async def chat(req: Request):
                    if isinstance(_stream, str) else bool(_stream))
 
     t0 = time.time()
-    print(f"\n[USER] {question}{'  (stream)' if want_stream else ''}")
 
     def run():
-        result = get_rag()(question=question, context=context, history=history)
-        print(f"[{result.mode}] {result.answer[:160]}...")
+        result = get_rag()(question=question, context=context, history=history, response_format=fmt)
+        if not result.answer.strip():
+            raise InvalidAnswer("Empty reply")
+        if fmt:
+            validate_record(result.answer, fmt)
         try:
             with open(C.CHAT_LOG, "a", encoding="utf-8") as f:
                 f.write(json.dumps({
                     "t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "question": question,
+                    "question": question.partition(ATTACHED)[0],
                     "mode": result.mode,
                     "answer": result.answer,
-                    "citations": result.citations,
+                    "citations": [c for c in result.citations if "excerpt" not in c],
                     "seconds": round(time.time() - t0, 1),
                 }, ensure_ascii=False) + "\n")
         except Exception as e:                  # logging must never break a reply
@@ -207,7 +211,7 @@ async def chat(req: Request):
                     rag = await run_in_threadpool(get_rag)
                     async for kind, payload in iterate_in_threadpool(
                             stream_answer(rag, question, context=context,
-                                          history=history)):
+                                          history=history, response_format=fmt)):
                         await queue.put((kind, payload))
                 except Exception as e:               # surfaced by the consumer
                     await queue.put(("__error__", e))
@@ -215,7 +219,7 @@ async def chat(req: Request):
                     await queue.put(("__end__", None))
 
             producer = asyncio.create_task(produce())
-            done, reasoning_parts, usage = None, [], {}
+            done, usage = None, {}
             try:
                 while True:
                     try:
@@ -231,31 +235,27 @@ async def chat(req: Request):
                     if kind == "done":
                         done = payload
                     elif kind == "reasoning":
-                        reasoning_parts.append(payload)
-                        yield frame({"reasoning_content": payload})
+                        continue
                     elif kind == "usage":
                         usage = payload
                     else:
-                        yield frame({"content": payload})
-            except UpstreamUnavailable as e:
-                print(f"[upstream-unavailable] {e}")
-                yield frame({"content": "Til modeli hozircha ishga tushmoqda. "
-                                        "Bir necha daqiqadan soʻng qayta urinib koʻring."})
-                yield frame({}, "stop")
-                yield "data: [DONE]\n\n"
-                return
-            except Exception as e:
-                print(f"[stream-failed] {type(e).__name__}: {e}")
-                yield frame({"content": "Javob tayyorlashda xatolik yuz berdi. "
-                                        "Qayta urinib koʻring."})
-                yield frame({}, "stop")
+                        if not fmt:
+                            yield frame({"content": payload})
+                if not done or not done["answer"].strip():
+                    raise InvalidAnswer("Empty reply")
+                if fmt:
+                    validate_record(done["answer"], fmt)
+                    yield frame({"content": done["answer"]})
+            except Exception as exc:
+                code = "context_length_exceeded" if isinstance(exc, ContextLimit) else "incomplete_response"
+                print(f"[stream-failed] {type(exc).__name__}")
+                error = {"error": {"type": code, "message": "Could not produce a complete answer"}}
+                yield f"data: {json.dumps(error)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
             finally:
                 producer.cancel()
 
-            done = done or {"mode": "unknown", "answer": "", "citations": []}
-            print(f"[{done['mode']}] {done['answer'][:160]}...")
             if usage:
                 # real upstream token counts (vLLM trailing usage chunk)
                 _keyauth.add_usage(key_id, usage.get("prompt_tokens", 0),
@@ -264,8 +264,9 @@ async def chat(req: Request):
                 with open(C.CHAT_LOG, "a", encoding="utf-8") as f:
                     f.write(json.dumps({
                         "t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "question": question, "mode": done["mode"],
-                        "answer": done["answer"], "citations": done["citations"],
+                        "question": question.partition(ATTACHED)[0], "mode": done["mode"],
+                        "answer": done["answer"],
+                        "citations": [c for c in done["citations"] if "excerpt" not in c],
                         "seconds": round(time.time() - t0, 1),
                     }, ensure_ascii=False) + "\n")
             except Exception as e:
@@ -287,10 +288,16 @@ async def chat(req: Request):
         # even the instant deterministic answers -- until it finishes.
         _before = await run_in_threadpool(history_len)
         result = await run_in_threadpool(run)
-        nonstream_usage = await run_in_threadpool(last_usage, _before)
+        nonstream_usage = getattr(result, "usage", None) or await run_in_threadpool(last_usage, _before)
         if nonstream_usage:
             _keyauth.add_usage(key_id, nonstream_usage["prompt_tokens"],
                                nonstream_usage["completion_tokens"])
+    except ContextLimit:
+        return JSONResponse(status_code=413, content={"error": {
+            "type": "context_length_exceeded", "message": "Shorten the document or conversation"}})
+    except InvalidAnswer:
+        return JSONResponse(status_code=502, content={"error": {
+            "type": "incomplete_response", "message": "Could not produce a complete answer"}})
     except UpstreamUnavailable as e:
         print(f"[upstream-unavailable] {e}")
         return JSONResponse(
@@ -340,10 +347,7 @@ async def chat(req: Request):
                     "message": {
                         "role": "assistant",
                         "content": result.answer,
-                        # the frontend's collapsible "Reasoning" panel reads this;
-                        # empty on the override/deterministic paths, which never
-                        # invoke the model
-                        "reasoning_content": result.reasoning,
+                        "reasoning_content": "",
                     },
                     "finish_reason": "stop",
                 }
