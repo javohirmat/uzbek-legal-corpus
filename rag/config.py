@@ -43,9 +43,8 @@ MAX_TOKENS = 900        # caps worst-case latency: 900 tokens / ~23 tok/s ~= 39s
 #              full trace). This is the default.
 #   "true"  -> force thinking on every request
 #   "false" -> force it off; fastest, but the UI's Reasoning panel stays empty
-# Forcing it off also requires dropping vLLM's --reasoning-parser: with no
-# closing </think> the parser files the whole answer under reasoning_content
-# and returns content=null.
+# With thinking disabled the service requests complete messages to avoid
+# parsers that misclassify streamed answer tokens as reasoning.
 THINKING_MODE = os.getenv("THINKING_MODE", "auto").lower()
 
 # ---- retrieval ---------------------------------------------------------
